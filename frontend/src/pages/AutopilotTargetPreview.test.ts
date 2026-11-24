@@ -79,6 +79,32 @@ describe("computeAutopilotTargetPreview", () => {
     expect(result?.video.id).toBe("oldest");
   });
 
+  it("custom_queue picks the first unprocessed video in the user's custom queue", () => {
+    const videos = [
+      video({ id: "vid_1", is_processed: true }),
+      video({ id: "vid_2", is_processed: false }),
+      video({ id: "vid_3", is_processed: false }),
+    ];
+    const result = computeAutopilotTargetPreview(videos, settings({
+      video_selection_strategy: "custom_queue",
+      custom_queue_video_ids: ["vid_1", "vid_2", "vid_3"],
+    }));
+    expect(result?.video.id).toBe("vid_2");
+    expect(result?.reason).toBe("Antrean Kustom (#1)");
+  });
+
+  it("custom_queue returns null when all queued videos are already processed", () => {
+    const videos = [
+      video({ id: "vid_1", is_processed: true }),
+      video({ id: "vid_2", is_processed: true }),
+    ];
+    const result = computeAutopilotTargetPreview(videos, settings({
+      video_selection_strategy: "custom_queue",
+      custom_queue_video_ids: ["vid_1", "vid_2"],
+    }));
+    expect(result).toBeNull();
+  });
+
   it("returns null when there are no videos", () => {
     expect(computeAutopilotTargetPreview([], settings({}))).toBeNull();
     expect(computeAutopilotTargetPreview(undefined, settings({}))).toBeNull();

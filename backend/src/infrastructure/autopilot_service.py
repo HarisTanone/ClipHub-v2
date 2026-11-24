@@ -115,12 +115,27 @@ class AutopilotService:
                 ("selected_playlist_title", "TEXT DEFAULT ''"),
                 ("video_selection_strategy", "TEXT NOT NULL DEFAULT 'latest_2'"),
                 ("manual_target_video_id", "TEXT DEFAULT ''"),
+                ("custom_queue_video_ids", "TEXT NOT NULL DEFAULT '[]'"),
             ]:
                 try:
                     conn.execute(f"ALTER TABLE autopilot_settings ADD COLUMN {col_name} {col_def}")
                     conn.commit()
                 except Exception:
                     pass
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS autopilot_video_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL DEFAULT 1,
+                    video_id TEXT NOT NULL,
+                    youtube_url TEXT NOT NULL,
+                    video_title TEXT DEFAULT '',
+                    processed_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'completed',
+                    job_id TEXT DEFAULT NULL,
+                    UNIQUE(user_id, video_id)
+                )
+            """)
 
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS autopilot_runs (
@@ -153,6 +168,51 @@ class AutopilotService:
                         '[]', 'ai', '08:00', 1
                     )
                 """)
+
+            # Backfill existing processed videos into autopilot_video_history if table is empty
+            try:
+                cur.execute("SELECT COUNT(*) as cnt FROM autopilot_video_history")
+                hist_cnt = cur.fetchone()["cnt"]
+                if hist_cnt == 0:
+                    # Backfill from completed jobs
+                    cur.execute("""
+                        INSERT OR IGNORE INTO autopilot_video_history (user_id, video_id, youtube_url, video_title, processed_at, status, job_id)
+                        SELECT 
+                            COALESCE(user_id, 1),
+                            CASE 
+                                WHEN instr(youtube_url, 'v=') > 0 THEN substr(youtube_url, instr(youtube_url, 'v=') + 2, 11)
+                                WHEN instr(youtube_url, 'youtu.be/') > 0 THEN substr(youtube_url, instr(youtube_url, 'youtu.be/') + 9, 11)
+                                ELSE youtube_url
+                            END as v_id,
+                            youtube_url,
+                            COALESCE(video_title, title, ''),
+                            COALESCE(created_at, datetime('now')),
+                            'completed',
+                            id
+                        FROM jobs
+                        WHERE status = 'completed' AND youtube_url IS NOT NULL AND youtube_url != ''
+                    """)
+                    # Backfill from autopilot_runs
+                    cur.execute("""
+                        INSERT OR IGNORE INTO autopilot_video_history (user_id, video_id, youtube_url, video_title, processed_at, status, job_id)
+                        SELECT 
+                            user_id,
+                            CASE 
+                                WHEN instr(youtube_url, 'v=') > 0 THEN substr(youtube_url, instr(youtube_url, 'v=') + 2, 11)
+                                WHEN instr(youtube_url, 'youtu.be/') > 0 THEN substr(youtube_url, instr(youtube_url, 'youtu.be/') + 9, 11)
+                                ELSE youtube_url
+                            END as v_id,
+                            youtube_url,
+                            video_title,
+                            COALESCE(created_at, datetime('now')),
+                            status,
+                            job_id
+                        FROM autopilot_runs
+                        WHERE status != 'failed' AND youtube_url IS NOT NULL AND youtube_url != '' AND youtube_url != 'pending_discovery'
+                    """)
+            except Exception as backfill_err:
+                logger.debug(f"autopilot backfill warning: {backfill_err}")
+
             conn.commit()
         except Exception as e:
             logger.error(f"Failed ensuring autopilot tables: {e}")
@@ -200,6 +260,7 @@ class AutopilotService:
                     "selected_playlist_title": "",
                     "video_selection_strategy": "latest_2",
                     "manual_target_video_id": "",
+                    "custom_queue_video_ids": [],
                     "niche_query": "podcast bisnis",
                     "preset_slug": "default",
                     "target_platforms": "tiktok,instagram,youtube",
@@ -224,6 +285,13 @@ class AutopilotService:
             except Exception:
                 acc_ids = []
 
+            try:
+                queue_ids = json.loads(r.get("custom_queue_video_ids") or "[]")
+                if not isinstance(queue_ids, list):
+                    queue_ids = []
+            except Exception:
+                queue_ids = []
+
             return {
                 "id": r.get("id"),
                 "user_id": r.get("user_id", user_id),
@@ -236,6 +304,7 @@ class AutopilotService:
                 "selected_playlist_title": str(r.get("selected_playlist_title") or ""),
                 "video_selection_strategy": str(r.get("video_selection_strategy") or "latest_2"),
                 "manual_target_video_id": str(r.get("manual_target_video_id") or ""),
+                "custom_queue_video_ids": queue_ids,
                 "niche_query": r.get("niche_query", "podcast bisnis"),
                 "preset_slug": r.get("preset_slug", "default"),
                 "target_platforms": r.get("target_platforms", "tiktok,instagram,youtube"),
@@ -278,6 +347,20 @@ class AutopilotService:
                 selected_playlist_title = str(data.get("selected_playlist_title", curr.get("selected_playlist_title", ""))).strip()
                 video_selection_strategy = str(data.get("video_selection_strategy", curr.get("video_selection_strategy", "latest_2"))).strip() or "latest_2"
                 manual_target_video_id = str(data.get("manual_target_video_id", curr.get("manual_target_video_id", ""))).strip()
+                if "custom_queue_video_ids" in data:
+                    q_val = data["custom_queue_video_ids"]
+                    if isinstance(q_val, list):
+                        custom_queue_str = json.dumps([str(x).strip() for x in q_val if str(x).strip()])
+                    elif isinstance(q_val, str):
+                        try:
+                            parsed_q = json.loads(q_val)
+                            custom_queue_str = json.dumps([str(x).strip() for x in parsed_q if str(x).strip()]) if isinstance(parsed_q, list) else "[]"
+                        except Exception:
+                            custom_queue_str = json.dumps([x.strip() for x in q_val.split(",") if x.strip()])
+                    else:
+                        custom_queue_str = "[]"
+                else:
+                    custom_queue_str = curr.get("custom_queue_video_ids", "[]")
 
                 niche = str(data.get("niche_query", curr.get("niche_query", "podcast bisnis"))).strip() or "podcast bisnis"
                 preset = str(data.get("preset_slug", curr.get("preset_slug", "default"))).strip() or "default"
@@ -303,7 +386,7 @@ class AutopilotService:
                         max_daily_videos = ?, post_clips_count = ?,
                         source_mode = ?, channel_url = ?, channel_title = ?, source_type = ?,
                         selected_playlist_id = ?, selected_playlist_title = ?, video_selection_strategy = ?,
-                        manual_target_video_id = ?,
+                        manual_target_video_id = ?, custom_queue_video_ids = ?,
                         updated_at = ?
                     WHERE user_id = ?
                 """, (
@@ -311,7 +394,7 @@ class AutopilotService:
                     custom_time, run_time, min_dur, max_dur, max_daily, post_clips,
                     source_mode, channel_url, channel_title, source_type,
                     selected_playlist_id, selected_playlist_title, video_selection_strategy,
-                    manual_target_video_id,
+                    manual_target_video_id, custom_queue_str,
                     now_str, user_id
                 ))
             else:
@@ -324,6 +407,17 @@ class AutopilotService:
                 selected_playlist_title = str(data.get("selected_playlist_title", "")).strip()
                 video_selection_strategy = str(data.get("video_selection_strategy", "latest_2")).strip() or "latest_2"
                 manual_target_video_id = str(data.get("manual_target_video_id", "")).strip()
+                q_val = data.get("custom_queue_video_ids", [])
+                if isinstance(q_val, list):
+                    custom_queue_str = json.dumps([str(x).strip() for x in q_val if str(x).strip()])
+                elif isinstance(q_val, str):
+                    try:
+                        parsed_q = json.loads(q_val)
+                        custom_queue_str = json.dumps([str(x).strip() for x in parsed_q if str(x).strip()]) if isinstance(parsed_q, list) else "[]"
+                    except Exception:
+                        custom_queue_str = json.dumps([x.strip() for x in q_val.split(",") if x.strip()])
+                else:
+                    custom_queue_str = "[]"
 
                 niche = str(data.get("niche_query", "podcast bisnis")).strip() or "podcast bisnis"
                 preset = str(data.get("preset_slug", "default")).strip() or "default"
@@ -345,15 +439,15 @@ class AutopilotService:
                         run_time, min_duration_sec, max_duration_sec, max_daily_videos, post_clips_count,
                         source_mode, channel_url, channel_title, source_type,
                         selected_playlist_id, selected_playlist_title, video_selection_strategy,
-                        manual_target_video_id,
+                        manual_target_video_id, custom_queue_video_ids,
                         updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     user_id, enabled, niche, preset, platforms, acc_ids_str, sched_mode,
                     custom_time, run_time, min_dur, max_dur, max_daily, post_clips,
                     source_mode, channel_url, channel_title, source_type,
                     selected_playlist_id, selected_playlist_title, video_selection_strategy,
-                    manual_target_video_id,
+                    manual_target_video_id, custom_queue_str,
                     now_str
                 ))
 
@@ -960,14 +1054,11 @@ class AutopilotService:
         max_dur = settings.get("max_duration_sec", 3600)
         manual_target_id = str(settings.get("manual_target_video_id") or "").strip()
 
-        # 1. Fetch playlist or channel videos. "all_playlist" explicitly means
-        # "process the entire backlog oldest-first" — it needs the deepest
-        # pool get_playlist_or_channel_videos supports (its own clamp caps
-        # this at 200) so the true oldest unprocessed video is actually
-        # reachable, not just the oldest one within whatever shallow window
-        # a flat limit happens to cover. latest_1/latest_2 only ever look at
-        # the newest 1-2 videos, so a shallower fetch is plenty for them.
-        fetch_limit = 200 if strategy in ("all_playlist",) else 100
+        # 1. Fetch playlist or channel videos. "all_playlist" and "custom_queue"
+        # benefit from the deeper pool get_playlist_or_channel_videos supports
+        # (its own clamp caps this at 200) so that candidate videos in backlog
+        # or custom selection are reachable and metadata is populated.
+        fetch_limit = 200 if strategy in ("all_playlist", "custom_queue") else 100
         data = self.get_playlist_or_channel_videos(
             playlist_id=playlist_id if source_type == "playlist" else None,
             channel_url=channel_url if source_type != "playlist" or not playlist_id else None,
@@ -1026,6 +1117,53 @@ class AutopilotService:
             return None
 
         # Strategy 3: 'all_playlist' (Seluruh video di playlist secara bertahap dari terlama ke terbaru)
+        elif strategy in ("all_playlist", "backlog"):
+            unprocessed = [
+                v for v in eligible_pool
+                if v["id"] not in processed_urls and v["url"] not in processed_urls
+            ]
+            if unprocessed:
+                return self._format_candidate_from_video(unprocessed[-1])
+            return None
+
+        # Strategy 4: 'custom_queue' (Pilih beberapa video untuk diproses bertahap 1 hari 1 video)
+        elif strategy == "custom_queue":
+            queue_ids = settings.get("custom_queue_video_ids") or []
+            if isinstance(queue_ids, str):
+                try:
+                    queue_ids = json.loads(queue_ids)
+                except Exception:
+                    queue_ids = []
+
+            target_vid_id = None
+            for q_id in queue_ids:
+                q_id_clean = str(q_id).strip()
+                if not q_id_clean:
+                    continue
+                q_url = f"https://www.youtube.com/watch?v={q_id_clean}"
+                if q_id_clean not in processed_urls and q_url not in processed_urls:
+                    target_vid_id = q_id_clean
+                    break
+
+            if not target_vid_id:
+                logger.info("autopilot: custom_queue active, but all queued videos have been processed or queue is empty")
+                return None
+
+            for v in videos:
+                if v.get("id") == target_vid_id:
+                    return self._format_candidate_from_video(v)
+
+            return {
+                "id": target_vid_id,
+                "url": f"https://www.youtube.com/watch?v={target_vid_id}",
+                "title": f"Video {target_vid_id}",
+                "duration_sec": 0,
+                "virality_score": 75.0,
+                "views": 0,
+                "uploader": settings.get("channel_title") or "YouTube",
+                "thumbnail": f"https://i.ytimg.com/vi/{target_vid_id}/hqdefault.jpg",
+            }
+
         else:
             unprocessed = [
                 v for v in eligible_pool
@@ -1036,12 +1174,34 @@ class AutopilotService:
             return None
 
     def get_processed_urls(self, user_id: Optional[int] = None) -> set[str]:
-        """Get set of all YouTube URLs previously processed in completed jobs or autopilot_runs."""
+        """Get set of all YouTube URLs previously processed in completed jobs, autopilot_runs, or permanent history."""
         urls = set()
         conn = get_dict_connection()
         try:
             cur = conn.cursor()
-            # 1. From jobs table - only completed jobs with clips or actively processing jobs
+            # 1. From permanent autopilot_video_history table (protected from cleanup)
+            try:
+                query0 = "SELECT video_id, youtube_url FROM autopilot_video_history"
+                params0: list[Any] = []
+                if user_id is not None:
+                    query0 += " WHERE user_id = ? OR user_id IS NULL"
+                    params0.append(user_id)
+                cur.execute(query0, tuple(params0))
+                for r in cur.fetchall():
+                    row_dict = dict(r)
+                    v_id = str(row_dict.get("video_id") or "").strip()
+                    if v_id:
+                        urls.add(v_id)
+                    u = str(row_dict.get("youtube_url") or "").strip()
+                    if u:
+                        urls.add(u)
+                        vid_m = re.search(r'(?:v=|\/|be\/|shorts\/)([a-zA-Z0-9_-]{11})', u)
+                        if vid_m:
+                            urls.add(vid_m.group(1))
+            except Exception:
+                pass
+
+            # 2. From jobs table - only completed jobs with clips or actively processing jobs
             try:
                 query = (
                     "SELECT DISTINCT youtube_url FROM jobs "
@@ -1066,7 +1226,7 @@ class AutopilotService:
             except Exception:
                 pass
 
-            # 2. From autopilot_runs table - only successful runs
+            # 3. From autopilot_runs table - only successful runs
             try:
                 query2 = "SELECT DISTINCT youtube_url FROM autopilot_runs WHERE status != 'failed'"
                 params2: list[Any] = []
@@ -1095,6 +1255,10 @@ class AutopilotService:
         try:
             cur = conn.cursor()
             cur.execute("""
+                DELETE FROM autopilot_video_history
+                WHERE (user_id = ? OR user_id IS NULL) AND (video_id = ? OR youtube_url LIKE ? OR youtube_url LIKE ?)
+            """, (user_id, video_id, f"%{video_id}%", f"%youtu.be/{video_id}%"))
+            cur.execute("""
                 DELETE FROM autopilot_runs
                 WHERE user_id = ? AND (youtube_url LIKE ? OR youtube_url LIKE ?)
             """, (user_id, f"%{video_id}%", f"%youtu.be/{video_id}%"))
@@ -1109,7 +1273,6 @@ class AutopilotService:
             logger.error(f"reset_video_processed error: {e}")
             return False
         finally:
-            conn.close()
             conn.close()
 
     def pick_best_candidate(self, user_id: int = 1) -> Optional[dict]:
@@ -1255,8 +1418,15 @@ class AutopilotService:
                     if source_mode == "channel_playlist":
                         src_name = settings.get("selected_playlist_title") or settings.get("channel_title") or settings.get("channel_url") or "playlist / channel"
                         strat = settings.get("video_selection_strategy", "latest_2")
-                        strat_desc = "2 video terakhir" if strat == "latest_2" else ("video terbaru" if strat in ("latest", "latest_1") else "playlist")
-                        err_msg = f"Semua video ({strat_desc}) pada '{src_name}' sudah diproses atau belum ada video baru yang dirilis."
+                        if strat == "latest_2":
+                            strat_desc = "2 video terakhir"
+                        elif strat in ("latest", "latest_1"):
+                            strat_desc = "video terbaru"
+                        elif strat == "custom_queue":
+                            strat_desc = "antrean video kustom"
+                        else:
+                            strat_desc = "seluruh playlist"
+                        err_msg = f"Semua video ({strat_desc}) pada '{src_name}' sudah diproses atau antrean kustom kosong/selesai."
                     else:
                         err_msg = f"Tidak ditemukan video baru yang belum pernah diproses untuk topik '{settings.get('niche_query')}'."
 
@@ -1414,6 +1584,30 @@ class AutopilotService:
                         WHERE user_id = ?
                     """, (now_iso, job_id, video_url, video_title, now_iso, user_id))
 
+                    # Record permanent history into autopilot_video_history (protected from cleanup)
+                    vid_id = candidate.get("id") or ""
+                    if not vid_id:
+                        vid_m = re.search(r'(?:v=|\/|be\/|shorts\/)([a-zA-Z0-9_-]{11})', video_url)
+                        if vid_m:
+                            vid_id = vid_m.group(1)
+                        else:
+                            vid_id = video_url
+                    if vid_id:
+                        try:
+                            conn.execute("""
+                                INSERT INTO autopilot_video_history (
+                                    user_id, video_id, youtube_url, video_title, processed_at, status, job_id
+                                ) VALUES (?, ?, ?, ?, ?, 'submitted', ?)
+                                ON CONFLICT(user_id, video_id) DO UPDATE SET
+                                    youtube_url = excluded.youtube_url,
+                                    video_title = excluded.video_title,
+                                    processed_at = excluded.processed_at,
+                                    status = excluded.status,
+                                    job_id = excluded.job_id
+                            """, (user_id, vid_id, video_url, video_title, now_iso, job_id))
+                        except Exception as e_hist:
+                            logger.warning(f"autopilot: warning saving to video history: {e_hist}")
+
                     # A manual target is a one-shot override: pick_candidate_from_
                     # channel_or_playlist() returns it unconditionally, bypassing
                     # processed_urls dedup entirely. Once the pinned video has
@@ -1441,7 +1635,14 @@ class AutopilotService:
                         source_mode = settings.get("source_mode", "ai")
                         if source_mode == "channel_playlist":
                             strat = settings.get("video_selection_strategy", "latest_2")
-                            strat_label = "Buffer 2 Video Terakhir" if strat == "latest_2" else ("Video Terbaru" if strat in ("latest", "latest_1") else "Seluruh Playlist")
+                            if strat == "latest_2":
+                                strat_label = "Buffer 2 Video Terakhir"
+                            elif strat in ("latest", "latest_1"):
+                                strat_label = "Video Terbaru"
+                            elif strat == "custom_queue":
+                                strat_label = "Antrean Video Kustom"
+                            else:
+                                strat_label = "Seluruh Playlist"
                             src_info = f"<b>Sumber:</b> {settings.get('selected_playlist_title') or settings.get('channel_title') or 'Channel/Playlist'} ({strat_label})\n"
                         else:
                             src_info = f"<b>Niche AI:</b> {settings.get('niche_query', 'podcast bisnis')}\n"

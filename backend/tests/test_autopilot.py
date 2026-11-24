@@ -15,7 +15,9 @@ def clean_autopilot_tables():
     conn = get_dict_connection()
     try:
         conn.execute("CREATE TABLE IF NOT EXISTS autopilot_runs (id INTEGER PRIMARY KEY, user_id INTEGER, run_date TEXT, youtube_url TEXT, video_title TEXT, virality_score REAL, job_id TEXT, status TEXT, clips_count INTEGER, posts_scheduled INTEGER, trigger_source TEXT, error_message TEXT, created_at DATETIME)")
+        conn.execute("CREATE TABLE IF NOT EXISTS autopilot_video_history (id INTEGER PRIMARY KEY, user_id INTEGER, video_id TEXT, youtube_url TEXT, video_title TEXT, processed_at TEXT, status TEXT, job_id TEXT, UNIQUE(user_id, video_id))")
         conn.execute("DELETE FROM autopilot_runs")
+        conn.execute("DELETE FROM autopilot_video_history")
         conn.execute("DELETE FROM autopilot_settings WHERE user_id = 99")
         conn.commit()
     finally:
@@ -49,15 +51,23 @@ def test_autopilot_settings_crud():
     assert updated["max_daily_videos"] == 1
     assert updated["post_clips_count"] == 5
 
-    # 2. Update post_clips_count specifically
-    updated_qty = service.update_settings(user_id=user_id, data={"post_clips_count": 7})
+    # 2. Update post_clips_count and custom_queue_video_ids specifically
+    updated_qty = service.update_settings(user_id=user_id, data={
+        "post_clips_count": 7,
+        "video_selection_strategy": "custom_queue",
+        "custom_queue_video_ids": ["vid_custom_1", "vid_custom_2"],
+    })
     assert updated_qty["post_clips_count"] == 7
+    assert updated_qty["video_selection_strategy"] == "custom_queue"
+    assert updated_qty["custom_queue_video_ids"] == ["vid_custom_1", "vid_custom_2"]
 
     # 3. Get settings
     fetched = service.get_settings(user_id=user_id)
     assert fetched["niche_query"] == "podcast motivasi indonesia"
     assert fetched["preset_slug"] == "gaming-vibe-01"
     assert fetched["post_clips_count"] == 7
+    assert fetched["video_selection_strategy"] == "custom_queue"
+    assert fetched["custom_queue_video_ids"] == ["vid_custom_1", "vid_custom_2"]
 
 
 def test_strict_daily_quota_one_video_per_day():
@@ -622,6 +632,77 @@ def test_channel_playlist_candidate_selection_latest_1():
          patch.object(service, "get_processed_urls", return_value={"vid1"}):
         c2 = service.pick_best_candidate(user_id=user_id)
         assert c2 is None
+
+
+def test_channel_playlist_candidate_selection_custom_queue():
+    """Verify custom_queue processes user-selected videos in order, 1 per day."""
+    service = AutopilotService()
+    user_id = 99
+    service.update_settings(user_id=user_id, data={
+        "source_mode": "channel_playlist",
+        "source_type": "playlist",
+        "selected_playlist_id": "PL_sample_custom",
+        "video_selection_strategy": "custom_queue",
+        "custom_queue_video_ids": ["vid_b", "vid_c", "vid_a"],
+    })
+
+    mock_videos = [
+        {"id": "vid_a", "title": "Video A", "url": "https://www.youtube.com/watch?v=vid_a", "duration_sec": 1200},
+        {"id": "vid_b", "title": "Video B", "url": "https://www.youtube.com/watch?v=vid_b", "duration_sec": 1200},
+        {"id": "vid_c", "title": "Video C", "url": "https://www.youtube.com/watch?v=vid_c", "duration_sec": 1200},
+    ]
+
+    # Day 1: nothing processed -> picks first in queue ("vid_b")
+    with patch.object(service, "get_playlist_or_channel_videos", return_value={"videos": mock_videos, "title": "Mock Show"}), \
+         patch.object(service, "get_processed_urls", return_value=set()):
+        c1 = service.pick_best_candidate(user_id=user_id)
+        assert c1 is not None
+        assert c1["id"] == "vid_b"
+
+    # Day 2: vid_b processed -> picks second in queue ("vid_c")
+    with patch.object(service, "get_playlist_or_channel_videos", return_value={"videos": mock_videos, "title": "Mock Show"}), \
+         patch.object(service, "get_processed_urls", return_value={"vid_b"}):
+        c2 = service.pick_best_candidate(user_id=user_id)
+        assert c2 is not None
+        assert c2["id"] == "vid_c"
+
+    # Day 3: vid_b and vid_c processed -> picks third in queue ("vid_a")
+    with patch.object(service, "get_playlist_or_channel_videos", return_value={"videos": mock_videos, "title": "Mock Show"}), \
+         patch.object(service, "get_processed_urls", return_value={"vid_b", "vid_c"}):
+        c3 = service.pick_best_candidate(user_id=user_id)
+        assert c3 is not None
+        assert c3["id"] == "vid_a"
+
+    # Day 4: all 3 queued videos processed -> returns None (queue completed)
+    with patch.object(service, "get_playlist_or_channel_videos", return_value={"videos": mock_videos, "title": "Mock Show"}), \
+         patch.object(service, "get_processed_urls", return_value={"vid_b", "vid_c", "vid_a"}):
+        c4 = service.pick_best_candidate(user_id=user_id)
+        assert c4 is None
+
+
+def test_processed_urls_from_permanent_video_history():
+    """Verify get_processed_urls retains history from autopilot_video_history even when jobs table is empty."""
+    service = AutopilotService()
+    user_id = 99
+    conn = get_dict_connection()
+    try:
+        conn.execute("""
+            INSERT OR REPLACE INTO autopilot_video_history (
+                user_id, video_id, youtube_url, video_title, processed_at, status, job_id
+            ) VALUES (?, 'perm1234567', 'https://www.youtube.com/watch?v=perm1234567', 'Permanent Vid', '2026-11-24', 'completed', 'job_perm')
+        """, (user_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    urls = service.get_processed_urls(user_id=user_id)
+    assert "perm1234567" in urls
+    assert "https://www.youtube.com/watch?v=perm1234567" in urls
+
+    # Reset removes it
+    service.reset_video_processed(user_id=user_id, video_id="perm1234567")
+    urls_after = service.get_processed_urls(user_id=user_id)
+    assert "perm1234567" not in urls_after
 
 
 def test_processed_urls_ignores_failed_jobs():

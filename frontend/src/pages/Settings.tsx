@@ -6,7 +6,7 @@ import {
   Send, Key, Eye, EyeOff, Radio, Bell, Video, Copy, Check, MessageSquare, Palette,
   SlidersHorizontal, UserCheck, Layers, Lock, Activity, Globe, Info, HelpCircle, HardDrive, CheckSquare,
   Upload, FileText, ExternalLink, ShieldCheck, Clock, Camera, Image as ImageIcon, Share2,
-  Download, X, ListVideo, Youtube, Search, Tv
+  Download, X, ListVideo, Youtube, Search, Tv, ListChecks, RotateCcw
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -556,7 +556,7 @@ type AutopilotTargetPreview = { video: AutopilotVideoItem; reason: string; isMan
  */
 export function computeAutopilotTargetPreview(
   videos: AutopilotVideoItem[] | undefined | null,
-  settings: Pick<AutopilotSettings, "manual_target_video_id" | "min_duration_sec" | "max_duration_sec" | "video_selection_strategy"> | null | undefined,
+  settings: Pick<AutopilotSettings, "manual_target_video_id" | "min_duration_sec" | "max_duration_sec" | "video_selection_strategy" | "custom_queue_video_ids"> | null | undefined,
 ): AutopilotTargetPreview | null {
   if (!videos || videos.length === 0) return null;
   const manualId = settings?.manual_target_video_id;
@@ -601,6 +601,16 @@ export function computeAutopilotTargetPreview(
     if (unprocessed.length > 0) {
       const oldest = unprocessed[unprocessed.length - 1];
       return { video: oldest, reason: "Antrean Backlog Tertua", isManual: false };
+    }
+    return null;
+  }
+  if (strat === "custom_queue") {
+    const queue = settings?.custom_queue_video_ids || [];
+    for (const qId of queue) {
+      const found = videos.find((v) => v.id === qId);
+      if (found && !found.is_processed) {
+        return { video: found, reason: "Antrean Kustom (#1)", isManual: false };
+      }
     }
     return null;
   }
@@ -1291,7 +1301,7 @@ export function Settings() {
     // Hari Ini" here can show a completely different video than the one
     // autopilot actually picks on its next run, simply because this preview
     // never loaded far enough back to see the real oldest unprocessed video.
-    const strategyMinLimit = autopilotSettings?.video_selection_strategy === "all_playlist" ? 200 : 0;
+    const strategyMinLimit = (autopilotSettings?.video_selection_strategy === "all_playlist" || autopilotSettings?.video_selection_strategy === "custom_queue") ? 200 : 0;
     const limitToUse = Math.max(limitOverride || playlistVideosLimit || 50, strategyMinLimit);
     try {
       const res = await autopilotApi.getPlaylistVideos({
@@ -1333,7 +1343,7 @@ export function Settings() {
     }
   }
 
-  async function handleSelectStrategy(newStrategy: "latest_2" | "latest_1" | "latest" | "all_playlist") {
+  async function handleSelectStrategy(newStrategy: "latest_2" | "latest_1" | "latest" | "all_playlist" | "custom_queue") {
     if (!autopilotSettings) return;
     const updated: AutopilotSettings = { ...autopilotSettings, video_selection_strategy: newStrategy };
     setAutopilotSettings(updated);
@@ -1346,11 +1356,66 @@ export function Settings() {
             ? "Buffer 2 Video Terakhir"
             : newStrategy === "latest_1" || newStrategy === "latest"
             ? "Selalu Ambil Video Terbaru (Direct Latest)"
+            : newStrategy === "custom_queue"
+            ? "Pilih Video Antrean (Koleksi Terpilih)"
             : "Proses Seluruh Video Playlist (Antrean Backlog)";
         toast.success(`Strategi video harian disimpan: ${name}`);
       }
     } catch (e: any) {
       toast.error("Gagal menyimpan strategi: " + (e?.message || ""));
+    }
+  }
+
+  async function handleToggleCustomQueue(videoId: string) {
+    if (!autopilotSettings) return;
+    const currQueue = Array.isArray(autopilotSettings.custom_queue_video_ids)
+      ? autopilotSettings.custom_queue_video_ids
+      : [];
+    let nextQueue: string[];
+    if (currQueue.includes(videoId)) {
+      nextQueue = currQueue.filter((id) => id !== videoId);
+    } else {
+      nextQueue = [...currQueue, videoId];
+    }
+    const updated: AutopilotSettings = { ...autopilotSettings, custom_queue_video_ids: nextQueue };
+    setAutopilotSettings(updated);
+    try {
+      const res = await autopilotApi.updateSettings(updated);
+      if (res && res.data) {
+        setAutopilotSettings(res.data);
+      }
+    } catch (e: any) {
+      toast.error("Gagal memperbarui antrean video: " + (e?.message || ""));
+    }
+  }
+
+  async function handleBulkSetCustomQueue(videoIds: string[]) {
+    if (!autopilotSettings) return;
+    const updated: AutopilotSettings = { ...autopilotSettings, custom_queue_video_ids: videoIds };
+    setAutopilotSettings(updated);
+    try {
+      const res = await autopilotApi.updateSettings(updated);
+      if (res && res.data) {
+        setAutopilotSettings(res.data);
+        toast.success(`${videoIds.length} video dimasukkan ke antrean harian`);
+      }
+    } catch (e: any) {
+      toast.error("Gagal memperbarui antrean video: " + (e?.message || ""));
+    }
+  }
+
+  async function handleClearCustomQueue() {
+    if (!autopilotSettings) return;
+    const updated: AutopilotSettings = { ...autopilotSettings, custom_queue_video_ids: [] };
+    setAutopilotSettings(updated);
+    try {
+      const res = await autopilotApi.updateSettings(updated);
+      if (res && res.data) {
+        setAutopilotSettings(res.data);
+        toast.success("Antrean video berhasil dikosongkan");
+      }
+    } catch (e: any) {
+      toast.error("Gagal mengosongkan antrean video: " + (e?.message || ""));
     }
   }
 
@@ -4077,7 +4142,7 @@ export function Settings() {
                               <span>Strategi Pengambilan Video Harian</span>
                             </label>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                               {/* Strategy 1: Buffer 2 Video Terakhir */}
                               <div
                                 onClick={() => handleSelectStrategy("latest_2")}
@@ -4169,6 +4234,43 @@ export function Settings() {
                                     Memproses semua video dari yang paling lama ke baru secara bertahap.
                                   </p>
                                 </div>
+                              </div>
+
+                              {/* Strategy 4: Pilih Video Antrean (Custom Queue) */}
+                              <div
+                                onClick={() => handleSelectStrategy("custom_queue")}
+                                className={cn(
+                                  "p-2.5 rounded-lg border text-xs cursor-pointer transition-all flex flex-col justify-between",
+                                  autopilotSettings?.video_selection_strategy === "custom_queue"
+                                    ? "bg-violet-950/30 border-violet-500/60 text-violet-200 shadow-sm ring-1 ring-violet-500/30"
+                                    : "bg-zinc-900/40 border-zinc-800 text-zinc-400 hover:border-zinc-700"
+                                )}
+                              >
+                                <div>
+                                  <div className="flex items-center justify-between mb-1">
+                                    <span className="font-semibold text-zinc-100 text-[11px]">
+                                      Pilih Antrean
+                                    </span>
+                                    <input
+                                      type="radio"
+                                      checked={autopilotSettings?.video_selection_strategy === "custom_queue"}
+                                      readOnly
+                                      className="text-violet-600 focus:ring-violet-500 h-3 w-3 shrink-0"
+                                    />
+                                  </div>
+                                  <span className="text-[9px] text-violet-300 font-medium block mb-1">
+                                    Koleksi Terpilih
+                                  </span>
+                                  <p className="text-[10px] text-zinc-400 leading-snug">
+                                    Pilih beberapa video dari daftar untuk diproduksi 1 hari 1 video bertahap.
+                                  </p>
+                                </div>
+                                {Array.isArray(autopilotSettings?.custom_queue_video_ids) && autopilotSettings.custom_queue_video_ids.length > 0 && (
+                                  <div className="mt-2 pt-1 border-t border-zinc-800/60 flex items-center justify-between text-[10px]">
+                                    <span className="text-zinc-400">Dipilih:</span>
+                                    <span className="text-violet-300 font-semibold">{autopilotSettings.custom_queue_video_ids.length} Video</span>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -4359,6 +4461,53 @@ export function Settings() {
                           </div>
                         )}
 
+                        {/* Custom Queue Toolbar */}
+                        {autopilotSettings?.video_selection_strategy === "custom_queue" && playlistVideosData && playlistVideosData.videos.length > 0 && (
+                          <div className="p-2.5 rounded-lg bg-violet-950/20 border border-violet-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2">
+                              <ListChecks className="h-4 w-4 text-violet-400 shrink-0" />
+                              <div>
+                                <span className="font-semibold text-zinc-100 block text-[11px]">
+                                  Antrean Video Kustom (1 Video/Hari)
+                                </span>
+                                <span className="text-[10px] text-zinc-400 block">
+                                  {(autopilotSettings.custom_queue_video_ids || []).length} video dipilih untuk antrean harian
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  const unprocIds = (playlistVideosData.videos || [])
+                                    .filter((v) => !v.is_processed && !v.is_upcoming)
+                                    .map((v) => v.id);
+                                  const combined = Array.from(new Set([...(autopilotSettings.custom_queue_video_ids || []), ...unprocIds]));
+                                  handleBulkSetCustomQueue(combined);
+                                }}
+                                className="h-6 px-2 text-[10px] text-violet-300 border-violet-500/40 hover:bg-violet-950/40"
+                              >
+                                <CheckSquare className="h-3 w-3 mr-1" />
+                                Pilih Semua Belum Diproses
+                              </Button>
+                              {(autopilotSettings.custom_queue_video_ids || []).length > 0 && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={handleClearCustomQueue}
+                                  className="h-6 px-1.5 text-[10px] text-zinc-400 hover:text-red-400 hover:bg-red-950/20"
+                                >
+                                  <RotateCcw className="h-3 w-3 mr-1" />
+                                  Kosongkan
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
                         {isLoadingPlaylistVideos ? (
                           <div className="p-8 text-center text-xs text-zinc-400 bg-zinc-900/40 rounded-xl border border-zinc-800/80">
                             <RefreshCw className="h-4 w-4 text-violet-400 animate-spin mx-auto mb-2" />
@@ -4377,6 +4526,14 @@ export function Settings() {
                               const unprocessedPlayable = playableList.filter((v) => !v.is_processed);
                               const oldestUnprocessed = unprocessedPlayable.length > 0 ? unprocessedPlayable[unprocessedPlayable.length - 1] : null;
 
+                              const customQueue = Array.isArray(autopilotSettings?.custom_queue_video_ids)
+                                ? autopilotSettings.custom_queue_video_ids
+                                : [];
+                              const firstUnprocessedQueueId = customQueue.find((qId) => {
+                                const match = (playlistVideosData.videos || []).find((v) => v.id === qId);
+                                return match ? !match.is_processed : true;
+                              });
+
                               return (playlistVideosData.videos || [])
                                 .filter((v) =>
                                   !videoSearchQuery ||
@@ -4388,6 +4545,9 @@ export function Settings() {
                                   const strat = autopilotSettings?.video_selection_strategy || "latest_2";
                                   const manualId = autopilotSettings?.manual_target_video_id || "";
                                   const isManualTarget = Boolean(manualId && vid.id === manualId);
+
+                                  const isQueued = customQueue.includes(vid.id);
+                                  const queueOrder = isQueued ? customQueue.indexOf(vid.id) + 1 : 0;
 
                                   let isTarget = false;
                                   let isNextBuffer = false;
@@ -4427,6 +4587,18 @@ export function Settings() {
                                         isNextBuffer = true;
                                         badgeLabel = "Dalam Antrean";
                                       }
+                                    } else if (strat === "custom_queue") {
+                                      if (isQueued) {
+                                        if (vid.is_processed) {
+                                          badgeLabel = "Sudah Diproses (Antrean)";
+                                        } else if (vid.id === firstUnprocessedQueueId) {
+                                          isTarget = true;
+                                          badgeLabel = `Target Hari Ini (Antrean #${queueOrder})`;
+                                        } else {
+                                          isNextBuffer = true;
+                                          badgeLabel = `Antrean #${queueOrder} (Hari ke-${queueOrder})`;
+                                        }
+                                      }
                                     }
                                   }
 
@@ -4443,10 +4615,22 @@ export function Settings() {
                                           ? "bg-emerald-950/30 border-emerald-500/60 text-emerald-200 shadow-sm"
                                           : isNextBuffer
                                           ? "bg-violet-950/20 border-violet-500/40 text-violet-200"
+                                          : isQueued
+                                          ? "bg-violet-950/10 border-violet-500/30 text-zinc-300"
                                           : "bg-zinc-900/50 border-zinc-800 text-zinc-300"
                                       )}
                                     >
                                       <div className="flex items-center gap-2 min-w-0">
+                                        {strat === "custom_queue" && !vid.is_upcoming && (
+                                          <input
+                                            type="checkbox"
+                                            checked={isQueued}
+                                            onChange={() => handleToggleCustomQueue(vid.id)}
+                                            className="rounded border-zinc-700 text-violet-600 focus:ring-violet-500 h-3.5 w-3.5 shrink-0 cursor-pointer"
+                                            title={isQueued ? "Hapus dari antrean harian" : "Masukkan ke antrean harian"}
+                                          />
+                                        )}
+
                                         <span className="text-[10px] font-mono text-zinc-500 w-5 text-center shrink-0">
                                           #{vIdx + 1}
                                         </span>
@@ -4513,36 +4697,67 @@ export function Settings() {
                                             <Clock className="h-2.5 w-2.5 text-violet-400" />
                                             <span>{badgeLabel}</span>
                                           </span>
+                                        ) : isQueued ? (
+                                          <span className="inline-flex items-center gap-1 text-[9px] text-violet-300 bg-violet-950/40 px-1.5 py-0.5 rounded border border-violet-500/30">
+                                            <span>Antrean #{queueOrder}</span>
+                                          </span>
                                         ) : (
                                           <span className="inline-flex items-center gap-1 text-[9px] text-zinc-500 bg-zinc-800/40 px-1.5 py-0.5 rounded border border-zinc-800">
-                                            <span>Antrean</span>
+                                            <span>Belum Terpilih</span>
                                           </span>
                                         )}
 
-                                        {/* Manual Target Trigger Button */}
+                                        {/* Action Button: Custom Queue toggle or Manual Target trigger */}
                                         {!vid.is_upcoming && (
-                                          isManualTarget ? (
-                                            <Button
-                                              type="button"
-                                              size="sm"
-                                              variant="outline"
-                                              onClick={() => handleSetManualTarget(vid.id)}
-                                              className="h-6 px-1.5 text-[9px] text-red-400 hover:text-red-300 border-red-500/30 hover:bg-red-950/20"
-                                              title="Batalkan target manual ini dan kembali ke otomatis"
-                                            >
-                                              Batal
-                                            </Button>
+                                          strat === "custom_queue" ? (
+                                            isQueued ? (
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => handleToggleCustomQueue(vid.id)}
+                                                className="h-6 px-1.5 text-[9px] text-zinc-300 border-zinc-700 hover:text-red-400 hover:border-red-500/40"
+                                                title="Hapus video ini dari antrean produksi harian"
+                                              >
+                                                <Check className="h-2.5 w-2.5 text-violet-400 mr-1" />
+                                                <span>Terpilih</span>
+                                              </Button>
+                                            ) : (
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                onClick={() => handleToggleCustomQueue(vid.id)}
+                                                className="h-6 px-2 text-[9px] text-violet-300 hover:text-violet-100 border border-violet-500/30 hover:bg-violet-950/40"
+                                                title="Tambahkan video ini ke antrean produksi harian"
+                                              >
+                                                <span>+ Antrekan</span>
+                                              </Button>
+                                            )
                                           ) : (
-                                            <Button
-                                              type="button"
-                                              size="sm"
-                                              variant="ghost"
-                                              onClick={() => handleSetManualTarget(vid.id)}
-                                              className="h-6 px-1.5 text-[9px] text-zinc-400 hover:text-zinc-200 border border-zinc-800 hover:bg-zinc-800/60"
-                                              title={vid.is_processed ? "Paksa jadikan target manual hari ini (proses ulang)" : "Pilih video ini sebagai target eksekusi hari ini"}
-                                            >
-                                              Pilih
-                                            </Button>
+                                            isManualTarget ? (
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => handleSetManualTarget(vid.id)}
+                                                className="h-6 px-1.5 text-[9px] text-red-400 hover:text-red-300 border-red-500/30 hover:bg-red-950/20"
+                                                title="Batalkan target manual ini dan kembali ke otomatis"
+                                              >
+                                                Batal
+                                              </Button>
+                                            ) : (
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                onClick={() => handleSetManualTarget(vid.id)}
+                                                className="h-6 px-1.5 text-[9px] text-zinc-400 hover:text-zinc-200 border border-zinc-800 hover:bg-zinc-800/60"
+                                                title={vid.is_processed ? "Paksa jadikan target manual hari ini (proses ulang)" : "Pilih video ini sebagai target eksekusi hari ini"}
+                                              >
+                                                Pilih
+                                              </Button>
+                                            )
                                           )
                                         )}
                                       </div>

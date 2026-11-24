@@ -46,6 +46,11 @@ PROTECTED_TABLES: Set[str] = {
     "image_canvas_aspect_ratios",
     "image_accent_presets",
     "storage_cleanup_runs",
+    "autopilot_settings",
+    "autopilot_runs",
+    "autopilot_video_history",
+    "hermes_videogen_settings",
+    "hermes_videogen_runs",
 }
 
 
@@ -253,11 +258,11 @@ class StorageCleanupService:
                     errors.append(f"recreate '{edir}': {e}")
 
         # ─── 4. Clear Job & Processing Records from Database ───────────────────
+        # Note: autopilot_runs, autopilot_video_history, hermes_videogen_runs are protected
+        # so daily video progress, backlog tracking, and execution history are never lost across midnight cleanup.
         tables_to_clear = [
             "jobs",
             "video_generator_jobs",
-            "hermes_videogen_runs",
-            "autopilot_runs",
             "ai_image_runs",
             "clip_plans",
             "source_assets",
@@ -296,16 +301,7 @@ class StorageCleanupService:
                     except Exception as e:
                         errors.append(f"db table '{tbl}': {e}")
 
-            # Reset pointers & counters in preserved settings tables
-            if "autopilot_settings" in existing_tables:
-                try:
-                    cur.execute("""
-                        UPDATE autopilot_settings 
-                        SET last_job_id = NULL, last_video_url = NULL, last_video_title = NULL, last_run_at = NULL
-                    """)
-                except Exception as e:
-                    errors.append(f"reset autopilot_settings: {e}")
-
+            # Reset daily temporary counters (preserving history pointers and configurations)
             if "ai_image_settings" in existing_tables:
                 try:
                     cur.execute("""

@@ -1509,8 +1509,9 @@ export interface AutopilotSettings {
   source_type?: "channel_videos" | "playlist";
   selected_playlist_id?: string;
   selected_playlist_title?: string;
-  video_selection_strategy?: "latest_2" | "latest_1" | "latest" | "all_playlist";
+  video_selection_strategy?: "latest_2" | "latest_1" | "latest" | "all_playlist" | "custom_queue";
   manual_target_video_id?: string;
+  custom_queue_video_ids?: string[];
   niche_query: string;
   preset_slug: string;
   target_platforms: string;

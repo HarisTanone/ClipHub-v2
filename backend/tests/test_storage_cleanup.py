@@ -18,6 +18,9 @@ def test_protected_tables_complete():
     assert "style_presets" in PROTECTED_TABLES
     assert "object_overlay_configs" in PROTECTED_TABLES
     assert "hyperframes_configs" in PROTECTED_TABLES
+    assert "autopilot_settings" in PROTECTED_TABLES
+    assert "autopilot_runs" in PROTECTED_TABLES
+    assert "autopilot_video_history" in PROTECTED_TABLES
 
 
 def test_storage_cleanup_folder_contents_preserves_root(tmp_path):
@@ -92,3 +95,38 @@ def test_cleanup_execution_and_history():
     assert len(history) > 0
     latest = history[0]
     assert latest["trigger_source"] == "unit_test"
+
+
+def test_cleanup_preserves_autopilot_history_and_runs():
+    """Verify that cleanup does NOT delete autopilot_runs, autopilot_video_history, or reset autopilot_settings pointers."""
+    from src.infrastructure.db_connection import get_dict_connection
+    conn = get_dict_connection()
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS autopilot_runs (id INTEGER PRIMARY KEY, user_id INTEGER, run_date TEXT, youtube_url TEXT, video_title TEXT, virality_score REAL, job_id TEXT, status TEXT, clips_count INTEGER, posts_scheduled INTEGER, trigger_source TEXT, error_message TEXT, created_at DATETIME)")
+        conn.execute("CREATE TABLE IF NOT EXISTS autopilot_video_history (id INTEGER PRIMARY KEY, user_id INTEGER, video_id TEXT, youtube_url TEXT, video_title TEXT, processed_at TEXT, status TEXT, job_id TEXT, UNIQUE(user_id, video_id))")
+        conn.execute("CREATE TABLE IF NOT EXISTS autopilot_settings (id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE, last_job_id TEXT, last_video_url TEXT, last_video_title TEXT, last_run_at TEXT)")
+
+        conn.execute("INSERT OR REPLACE INTO autopilot_runs (id, user_id, run_date, youtube_url, video_title, job_id, status) VALUES (999, 1, '2026-11-24', 'https://youtube.com/watch?v=keep_me', 'Preserved Video', 'job_keep', 'completed')")
+        conn.execute("INSERT OR REPLACE INTO autopilot_video_history (id, user_id, video_id, youtube_url, video_title, processed_at, status, job_id) VALUES (999, 1, 'keep_me', 'https://youtube.com/watch?v=keep_me', 'Preserved Video', '2026-11-24', 'completed', 'job_keep')")
+        conn.execute("INSERT OR REPLACE INTO autopilot_settings (id, user_id, last_job_id, last_video_url, last_video_title, last_run_at) VALUES (1, 1, 'job_keep', 'https://youtube.com/watch?v=keep_me', 'Preserved Video', '2026-11-24T00:00:00')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    service = StorageCleanupService()
+    res = service.execute_cleanup(trigger_source="unit_test_preserve")
+    assert res["success"] is True
+
+    conn = get_dict_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) as cnt FROM autopilot_runs WHERE youtube_url = 'https://youtube.com/watch?v=keep_me'")
+        assert cur.fetchone()["cnt"] == 1, "autopilot_runs must NOT be deleted by cleanup"
+
+        cur.execute("SELECT COUNT(*) as cnt FROM autopilot_video_history WHERE video_id = 'keep_me'")
+        assert cur.fetchone()["cnt"] == 1, "autopilot_video_history must NOT be deleted by cleanup"
+
+        cur.execute("SELECT last_job_id FROM autopilot_settings WHERE user_id = 1")
+        assert cur.fetchone()["last_job_id"] == "job_keep", "autopilot_settings pointers must NOT be wiped by cleanup"
+    finally:
+        conn.close()
