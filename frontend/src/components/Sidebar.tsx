@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   LayoutDashboard, PlusCircle, Settings, Zap, X, ChevronLeft, ChevronRight,
-  Share2, Film, ChevronDown, SlidersHorizontal, Bot, Video, Cpu, Sparkles,
+  Share2, BarChart3, Film, ChevronDown, SlidersHorizontal, Bot, Video, Cpu, Sparkles,
   Palette, Send, HardDrive, BrainCircuit, ShieldCheck, Terminal, MessageSquareQuote,
   Sparkle, Layers
 } from "lucide-react";
@@ -15,6 +15,7 @@ const mainNavItems = [
   { to: "/video-generator", icon: Film, label: "Video Generator" },
   { to: "/generated-images", icon: Sparkles, label: "Generated Images" },
   { to: "/social", icon: Share2, label: "Social Accounts" },
+  { to: "/social/analytics", icon: BarChart3, label: "Account Analytics" },
 ];
 
 interface SidebarProps {

@@ -8,6 +8,7 @@ import { ClipViewer } from "@/pages/ClipViewer";
 import { ReviewClips } from "@/pages/ReviewClips";
 import { Settings } from "@/pages/Settings";
 import { SocialAccounts } from "@/pages/SocialAccounts";
+import { SocialAnalytics } from "@/pages/SocialAnalytics";
 import { SocialEngagement } from "@/pages/SocialEngagement";
 import { EngagementStudio } from "@/pages/EngagementStudio";
 import { VideoGeneratorPage } from "@/pages/VideoGenerator";
@@ -78,6 +79,7 @@ export default function App() {
           <Route path="jobs/:jobId" element={<JobDetail />} />
           <Route path="jobs/:jobId/clips/:rank" element={<ClipViewer />} />
           <Route path="social" element={<SocialAccounts />} />
+          <Route path="social/analytics" element={<SocialAnalytics />} />
           <Route
             path="social-engagement"
             element={

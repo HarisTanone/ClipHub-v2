@@ -75,3 +75,7 @@ google-auth>=2.23.0
 # Edge TTS (failproof zero-API-key fallback)
 edge-tts>=7.0.0
 
+# Analytics Excel Export
+openpyxl>=3.1.5
+
+

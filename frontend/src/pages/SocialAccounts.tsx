@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Share2,
   Facebook,
@@ -30,7 +31,6 @@ import {
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import { API_BASE, getToken } from "@/lib/api";
@@ -89,15 +89,6 @@ async function massDeleteSchedules(scheduleIds: string[]): Promise<any> {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Gagal membatalkan jadwal");
-  return res.json();
-}
-
-async function fetchAccountStatistic(accountId: string): Promise<any> {
-  const token = getToken();
-  const res = await fetch(`${API_BASE}/api/social/accounts/${accountId}/statistic`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Gagal memuat statistik akun");
   return res.json();
 }
 
@@ -815,107 +806,6 @@ function MultiStepConnectFlow({
   return null;
 }
 
-// ─── Account Statistics Modal ───────────────────────────────────────────────
-
-interface AccountStatsModalProps {
-  account: { id: string; name: string; type: string } | null;
-  onClose: () => void;
-}
-
-function AccountStatsModal({ account, onClose }: AccountStatsModalProps) {
-  const toast = useToast();
-  const [stats, setStats] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!account) return;
-    setLoading(true);
-    fetchAccountStatistic(account.id)
-      .then((data) => setStats(data))
-      .catch((err: any) => toast.error(err.message || "Gagal memuat statistik akun"))
-      .finally(() => setLoading(false));
-  }, [account, toast]);
-
-  if (!account) return null;
-
-  const statData = stats?.data || stats || {};
-  const followers = statData.followers ?? statData.subscribers ?? statData.followerCount ?? "-";
-  const mediaCount = statData.mediaCount ?? statData.totalPosts ?? statData.videoCount ?? "-";
-  const views = statData.views ?? statData.totalViews ?? statData.impressions ?? "-";
-  const engagement = statData.engagement ?? statData.likes ?? statData.reach ?? "-";
-
-  return (
-    <Modal open={!!account} onClose={onClose} title={`Statistik & Analytics: ${account.name}`} size="lg">
-      <div className="space-y-4">
-        {/* Account Header */}
-        <div className="flex items-center gap-3 p-3 rounded-xl border border-zinc-800/80 bg-zinc-950/60">
-          <div className="h-10 w-10 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center shrink-0">
-            <PlatformIcon type={account.type} className="h-5 w-5" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-zinc-100">{account.name}</h3>
-            <p className="text-xs text-zinc-500 capitalize">{account.type} Channel • Live Analytics</p>
-          </div>
-        </div>
-
-        {/* Metric Cards */}
-        {loading ? (
-          <div className="flex flex-col items-center justify-center py-12 text-zinc-500">
-            <RefreshCw className="h-6 w-6 animate-spin text-blue-400 mb-2" />
-            <p className="text-xs">Mengambil statistik analitik dari Repliz & platform...</p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="p-3 rounded-xl border border-zinc-800 bg-zinc-900/50">
-                <span className="text-[11px] text-zinc-400 font-medium">Followers / Audience</span>
-                <p className="text-lg font-bold text-zinc-100 mt-1 tabular-nums">
-                  {typeof followers === "number" ? followers.toLocaleString() : followers}
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl border border-zinc-800 bg-zinc-900/50">
-                <span className="text-[11px] text-zinc-400 font-medium">Total Post / Video</span>
-                <p className="text-lg font-bold text-zinc-100 mt-1 tabular-nums">
-                  {typeof mediaCount === "number" ? mediaCount.toLocaleString() : mediaCount}
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl border border-zinc-800 bg-zinc-900/50">
-                <span className="text-[11px] text-zinc-400 font-medium">Views / Impressions</span>
-                <p className="text-lg font-bold text-zinc-100 mt-1 tabular-nums">
-                  {typeof views === "number" ? views.toLocaleString() : views}
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl border border-zinc-800 bg-zinc-900/50">
-                <span className="text-[11px] text-zinc-400 font-medium">Engagement / Likes</span>
-                <p className="text-lg font-bold text-zinc-100 mt-1 tabular-nums">
-                  {typeof engagement === "number" ? engagement.toLocaleString() : engagement}
-                </p>
-              </div>
-            </div>
-
-            {/* Additional details */}
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/40 p-3.5 space-y-2">
-              <span className="text-xs font-semibold text-zinc-300">Ringkasan Performa & Status</span>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Data analitik ditarik langsung melalui endpoint integrasi Repliz API (<code className="text-zinc-300">/public/account/{account.id}/statistic</code>). Statistik akan terus diperbarui secara otomatis seiring interaksi postingan di platform.
-              </p>
-            </div>
-          </div>
-        )}
-
-        <div className="flex justify-end pt-2 border-t border-zinc-800/80">
-          <Button size="xs" variant="outline" onClick={onClose}>
-            Tutup
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 // ─── Scheduled Posts View ───────────────────────────────────────────────────
 
 function ScheduledPostsView({
@@ -1502,6 +1392,7 @@ function ScheduledPostsView({
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export function SocialAccounts() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const toast = useToast();
 
@@ -1511,7 +1402,6 @@ export function SocialAccounts() {
   const [count, setCount] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [statsAccount, setStatsAccount] = useState<{ id: string; name: string; type: string } | null>(null);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -1666,6 +1556,15 @@ export function SocialAccounts() {
           >
             <Clock className="h-3.5 w-3.5 text-blue-400" />
             <span>Jadwal Posting (Repliz)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate("/social/analytics")}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all text-zinc-400 hover:text-emerald-300 hover:bg-zinc-900"
+          >
+            <BarChart2 className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Statistik &amp; Analytics</span>
           </button>
         </div>
       </div>
@@ -2029,14 +1928,8 @@ export function SocialAccounts() {
                               {/* Analytics & Stats Button */}
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setStatsAccount({
-                                    id: accId,
-                                    name: acc.name || "Akun Sosial",
-                                    type: acc.type || "social",
-                                  })
-                                }
-                                className="p-1.5 rounded text-zinc-500 hover:text-blue-400 hover:bg-blue-500/10 transition-colors"
+                                onClick={() => navigate(`/social/analytics?accountId=${encodeURIComponent(accId)}`)}
+                                className="p-1.5 rounded text-zinc-500 hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
                                 title="Lihat Statistik & Analytics"
                               >
                                 <BarChart2 className="h-3.5 w-3.5" />
@@ -2066,14 +1959,6 @@ export function SocialAccounts() {
             </div>
           </div>
         </>
-      )}
-
-      {/* Account Statistics & Analytics Modal */}
-      {statsAccount && (
-        <AccountStatsModal
-          account={statsAccount}
-          onClose={() => setStatsAccount(null)}
-        />
       )}
     </div>
   );
