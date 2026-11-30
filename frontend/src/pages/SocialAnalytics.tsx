@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Activity,
@@ -106,6 +106,8 @@ export function SocialAnalytics() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const isSuperadmin = Boolean(user?.is_superadmin || user?.role === "superadmin");
 
   const initialAccount = searchParams.get("accountId") || "all";
@@ -150,7 +152,7 @@ export function SocialAnalytics() {
         }
       })
       .catch((err: any) => {
-        if (active) toast.error(err.message || "Gagal memuat akun sosial");
+        if (active) toastRef.current.error(err.message || "Gagal memuat akun sosial");
       })
       .finally(() => {
         if (active) setLoadingAccounts(false);
@@ -158,7 +160,7 @@ export function SocialAnalytics() {
     return () => {
       active = false;
     };
-  }, [selectedPlatform, selectedUserId, isSuperadmin, toast]);
+  }, [selectedPlatform, selectedUserId, isSuperadmin]);
 
   useEffect(() => {
     if (!isSuperadmin) return;
@@ -189,12 +191,12 @@ export function SocialAnalytics() {
           setRightPanelTab("accounts");
         }
       } catch (err: any) {
-        toast.error(err.message || "Gagal memuat statistik analitik");
+        toastRef.current.error(err.message || "Gagal memuat statistik analitik");
       } finally {
         setLoadingStats(false);
       }
     },
-    [selectedAccountId, selectedPlatform, selectedUserId, isSuperadmin, sortBy, sortOrder, toast]
+    [selectedAccountId, selectedPlatform, selectedUserId, isSuperadmin, sortBy, sortOrder]
   );
 
   useEffect(() => {
@@ -312,7 +314,7 @@ export function SocialAnalytics() {
     {
       label: "Comments & Replies",
       value: formatCompactNum(summ?.comments),
-      sub: `Queue: ${inbox?.comments.pending || 0} pending / ${inbox?.comments.resolved || 0} done`,
+      sub: `Queue: ${inbox?.comments?.pending || 0} pending / ${inbox?.comments?.resolved || 0} done`,
       icon: MessageCircle,
       accent: "text-blue-400",
       border: "border-blue-500/20",
@@ -335,8 +337,8 @@ export function SocialAnalytics() {
     },
     {
       label: "Messages / Chats",
-      value: formatCompactNum(inbox?.messages.total),
-      sub: `${inbox?.messages.unread || 0} unread | ${inbox?.messages.unreplied || 0} unreplied`,
+      value: formatCompactNum(inbox?.messages?.total),
+      sub: `${inbox?.messages?.unread || 0} unread | ${inbox?.messages?.unreplied || 0} unreplied`,
       icon: MessageSquare,
       accent: "text-teal-400",
       border: "border-teal-500/20",
@@ -555,10 +557,10 @@ export function SocialAnalytics() {
                 onSelectContent={setSelectedContent}
               />
             )}
-            {rightPanelTab === "mix" && analytics && (
+            {rightPanelTab === "mix" && analytics && analytics.summary && analytics.inbox && (
               <EngagementMixPanel summary={analytics.summary} inbox={analytics.inbox} />
             )}
-            {rightPanelTab === "audience" && analytics && (
+            {rightPanelTab === "audience" && analytics && analytics.demographics && (
               <DemographicsPanel demographics={analytics.demographics} />
             )}
             {rightPanelTab === "accounts" && (

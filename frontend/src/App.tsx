@@ -111,6 +111,7 @@ export default function App() {
           <Route path="settings/hermes/:subSection" element={<Settings />} />
           <Route path="settings/:section" element={<Settings />} />
           <Route path="settings/:section/:subSection" element={<Settings />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </>

@@ -14,10 +14,6 @@ import time
 from collections import defaultdict
 from typing import Any, Optional
 
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
-
 logger = logging.getLogger(__name__)
 
 _CACHE_TTL_SEC = 300.0
@@ -1162,6 +1158,10 @@ def build_excel_workbook(
     content_type: str = "all",
 ) -> bytes:
     """Build a styled multi-sheet Excel (.xlsx) workbook with clickable video URLs."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
     wb = Workbook()
 
     # Palette & Styles (Clean dark header + emerald accent border)
